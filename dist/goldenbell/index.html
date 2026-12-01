@@ -536,7 +536,7 @@ body.phone #edDone{padding:11px;font-size:17px;border-radius:12px}
 
           <section class="tpane" data-pane="write">
             <header><h2>✍️ 문제 내기</h2><p>문제를 쓰고 <b>[문제 내기]</b>를 누르세요. OX와 4지선다는 자동 채점하고, 주관식은 교사가 판정해요.</p></header>
-            <div class="field"><label for="cType">문제 유형</label><select id="cType"><option value="ox">OX</option><option value="choice">4지선다</option><option value="text" selected>주관식</option></select></div>
+            <div class="field"><label for="cType">문제 유형</label><select id="cType"><option value="ox">OX</option><option value="choice">4지선다</option><option value="text">주관식</option></select></div>
             <div class="field"><label for="cText">문제</label><textarea id="cText" maxlength="500" placeholder="예) 학습한 모델이 새 입력을 예측하는 단계는?"></textarea></div>
             <div class="field" id="cChoicesBox" hidden><label for="cChoices">보기 4개 · 한 줄에 하나씩</label><textarea id="cChoices" rows="4"></textarea></div>
             <div class="field"><label id="cAnsL">정답 <em id="cAnswerHint">채점 기준 또는 모범 답안</em></label><input id="cAns" maxlength="500"></div>
@@ -631,7 +631,7 @@ import * as THREE from 'three';
 import { goldenBellFirebaseConfig as FIREBASE_CONFIG } from '../firebase-config.js';
 
 import { makeFirebaseNet } from './firebase-net.mjs';
-import { QUIZ_TYPES, isObjective, validateQuestion, gradeChoice, answerLabel } from './quiz.mjs';
+import { QUIZ_TYPES, OX_CHOICES, isObjective, validateQuestion, gradeChoice, answerLabel } from './quiz.mjs?v=2';
 
 const SCHOOL_NAME = '공학하는 기술쌤';
 
@@ -1077,8 +1077,11 @@ function onPlayer(id, d){
   if (!p){
     p = {id, rx:d.x, ry:d.y, ang:Math.PI, walkT:0};
     S.players.set(id, p);
-    const g = S.game;   // 탈락형 게임 도중 들어온 학생은 응원단으로 시작
-    if (S.role === 'teacher' && !S.publishing && !S.resetting && !S.closing && performance.now() > S.readyAt && g.mode === 'elim' && g.round > 0 && g.phase !== 'lobby' && !g.out[id])
+    const g = S.game;
+    const activeRound = ['question','judging','reveal'].includes(g.phase);
+    // 라운드 사이에는 새 학생도 다음 문제에 참여하고, 기존 좌석이 있는 재접속은 유지한다.
+    if (S.role === 'teacher' && !S.publishing && !S.resetting && !S.closing && performance.now() > S.readyAt &&
+        g.mode === 'elim' && activeRound && g.seats[id] == null && !g.out[id])
       setGame({...g, out:{...g.out, [id]:1}, late:{...g.late, [id]:1}});
   }
   Object.assign(p, d);
@@ -2328,11 +2331,12 @@ function openEditor(mode){
 function closeEditor(){ $('ed').hidden = true; document.body.classList.remove('edOpen'); updateFloatBtns(); }
 function renderQuizInputs(game){
   const objective = isObjective(game.qt);
+  const choices = game.qt === 'ox' ? OX_CHOICES : game.choices;
   $('quizChoices').hidden = !objective;
   $('typedLabel').hidden = objective;
   $('quizAnswer').hidden = objective;
   $('quizAnswer').value = ED.board.value;
-  $('quizChoices').innerHTML = game.choices.map((choice, index) => {
+  $('quizChoices').innerHTML = choices.map((choice, index) => {
     const value = game.qt === 'ox' ? choice : String(index + 1);
     return `<button type="button" data-value="${esc(value)}" aria-pressed="${value === ED.board.value}">
       <b>${esc(value)}</b>${game.qt === 'choice' ? `<span>${esc(choice)}</span>` : ''}</button>`;
@@ -2417,6 +2421,7 @@ function updateFloatBtns(){
   const g = S.game, st = S.role === 'student' && S.me;
   const out = st && g.mode !== 'score' && !!g.out[S.id];
   $('edReopen').hidden = !(st && $('ed').hidden && isOn(g, S.id) && g.phase === 'question' && NOW() < g.endAt - 300);
+  $('edReopen').textContent = S.mySent ? '✏️ 답 고치기' : '✏️ 답안 열기';
   $('cheerBtn').hidden = !(out && $('ed').hidden);
   $('cheerBtn').textContent = S.myCheer ? '📣 팻말 다시 그리기' : '📣 응원 팻말 그리기';
 }
@@ -2435,7 +2440,7 @@ setInterval(() => {
   if (!S.net) return;
   if (DEMO) { const n = Date.now(); for (const [id, p] of S.players) if (!S.owned.has(id) && id !== S.id && n - (p.seen||n) > 7000) S.players.delete(id); }
   const sc = S.game.mode === 'score', ph = document.body.classList.contains('phone');
-  $('hudInfo').textContent = S.role === 'student' && isOutP(S.id) ? `방 ${S.room} · 관전 구역` : ph ? `🏫 ${S.room} · 👥 ${S.players.size}${sc ? '' : ' · 🙋 ' + aliveCount()}` : `🏫 방 ${S.room} · 👥 ${S.players.size}명${sc ? '' : ` · 🙋 생존 ${aliveCount()}명`}`;
+  $('hudInfo').textContent = S.role === 'student' && isOutP(S.id) ? `방 ${S.room} · 관전 구역 (${S.game.late[S.id] ? '진행 중 입장' : '탈락'})` : ph ? `🏫 ${S.room} · 👥 ${S.players.size}${sc ? '' : ' · 🙋 ' + aliveCount()}` : `🏫 방 ${S.room} · 👥 ${S.players.size}명${sc ? '' : ` · 🙋 생존 ${aliveCount()}명`}`;
   $('gmBadge').textContent = sc ? '💯 점수형' : '🔔 탈락형';
   renderRoster();
   if (S.role === 'teacher'){ teacherTick(); botTick(.25); updatePanel(); }
@@ -2596,6 +2601,7 @@ function syncComposer(){
   $('cAnswerHint').textContent = {ox:'O 또는 X', choice:'정답 번호 1~4', text:'채점 기준 또는 모범 답안'}[type];
 }
 $('cType').onchange = syncComposer;
+syncComposer();
 function renderBank(){
   const mine = S.qTab === 'mine', list = bankList(), hide = $('sHide').checked;
   $('bankCategory').disabled = mine || !S.baseBank.length;
